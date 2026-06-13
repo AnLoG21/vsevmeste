@@ -1,0 +1,151 @@
+from django.conf import settings
+from django.contrib.auth.password_validation import validate_password
+from rest_framework import serializers
+
+from .models import ProviderGalleryPhoto, User
+
+
+class UserSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = User
+        fields = [
+            "id",
+            "username",
+            "email",
+            "role",
+            "email_verified",
+            "first_name",
+            "last_name",
+            "patronymic",
+            "phone",
+            "organization_name",
+            "organization_address",
+            "organization_entrance",
+            "organization_floor",
+            "organization_apartment",
+            "organization_intercom",
+            "organization_address_extra",
+            "organization_latitude",
+            "organization_longitude",
+            "provider_sphere",
+            "booking_confirm_message_default",
+            "booking_cancel_message_default",
+            "booking_done_message_default",
+            "organization_working_hours",
+            "organization_phones",
+            "organization_websites",
+            "organization_card_note",
+        ]
+        read_only_fields = ["id", "username", "email", "role", "email_verified"]
+
+
+class ProviderGalleryPhotoSerializer(serializers.ModelSerializer):
+    url = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ProviderGalleryPhoto
+        fields = ["id", "url", "sort_order", "created_at"]
+        read_only_fields = ["id", "url", "created_at"]
+
+    def get_url(self, obj):
+        request = self.context.get("request")
+        if obj.image and request:
+            return request.build_absolute_uri(obj.image.url)
+        if obj.image:
+            return obj.image.url
+        return ""
+
+
+class UserRegisterSerializer(serializers.ModelSerializer):
+    password = serializers.CharField(write_only=True, min_length=8)
+    password_confirm = serializers.CharField(write_only=True)
+    organization_address_details = serializers.CharField(required=False, allow_blank=True, write_only=True)
+    entrance = serializers.CharField(required=False, allow_blank=True, write_only=True)
+    apartment = serializers.CharField(required=False, allow_blank=True, write_only=True)
+    intercom = serializers.CharField(required=False, allow_blank=True, write_only=True)
+    floor = serializers.CharField(required=False, allow_blank=True, write_only=True)
+
+    class Meta:
+        model = User
+        fields = [
+            "username",
+            "first_name",
+            "last_name",
+            "patronymic",
+            "email",
+            "phone",
+            "role",
+            "password",
+            "password_confirm",
+            "provider_sphere",
+            "organization_name",
+            "organization_address",
+            "organization_latitude",
+            "organization_longitude",
+            "organization_address_details",
+            "entrance",
+            "apartment",
+            "intercom",
+            "floor",
+        ]
+
+    def validate_email(self, value):
+        email = (value or "").strip().lower()
+        if User.objects.filter(email__iexact=email).exists():
+            raise serializers.ValidationError("Пользователь с таким email уже зарегистрирован.")
+        return email
+
+    def validate_username(self, value):
+        username = (value or "").strip()
+        if User.objects.filter(username__iexact=username).exists():
+            raise serializers.ValidationError("Пользователь с таким логином уже существует.")
+        return username
+
+    def validate(self, attrs):
+        if attrs["password"] != attrs.pop("password_confirm", None):
+            raise serializers.ValidationError({"password_confirm": "Пароли не совпадают."})
+        validate_password(attrs["password"])
+        return attrs
+
+    def create(self, validated_data):
+        pwd = validated_data.pop("password")
+        extra = validated_data.pop("organization_address_details", "") or ""
+        entrance = validated_data.pop("entrance", "") or ""
+        floor = validated_data.pop("floor", "") or ""
+        apartment = validated_data.pop("apartment", "") or ""
+        intercom = validated_data.pop("intercom", "") or ""
+        user = User(**validated_data)
+        user.organization_entrance = entrance
+        user.organization_floor = floor
+        user.organization_apartment = apartment
+        user.organization_intercom = intercom
+        user.organization_address_extra = extra
+        user.set_password(pwd)
+        if settings.SKIP_EMAIL_VERIFICATION:
+            user.email_verified = True
+        user.save()
+        return user
+
+
+class ChangePasswordSerializer(serializers.Serializer):
+    old_password = serializers.CharField()
+    new_password = serializers.CharField(min_length=8)
+    new_password_confirm = serializers.CharField()
+
+    def validate(self, attrs):
+        if attrs["new_password"] != attrs["new_password_confirm"]:
+            raise serializers.ValidationError({"new_password_confirm": "Пароли не совпадают."})
+        validate_password(attrs["new_password"])
+        return attrs
+
+
+class ChangeEmailSerializer(serializers.Serializer):
+    new_email = serializers.EmailField()
+
+
+class AutomationRequestSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=150)
+    email = serializers.EmailField()
+    phone = serializers.CharField(max_length=30, required=False, allow_blank=True, default="")
+    telegram = serializers.CharField(max_length=100, required=False, allow_blank=True, default="")
+    message = serializers.CharField(required=False, allow_blank=True, default="")
